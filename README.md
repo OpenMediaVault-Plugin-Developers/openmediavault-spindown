@@ -73,6 +73,12 @@ Clicking **Apply** in OMV, or installing a plugin, wakes every hard disk
 for a moment: OMV's configuration tool (Salt) scans the disks for LVM
 volumes each time it runs. The disks go back to sleep after their time.
 
+If a disk spins up every half hour but its activity light stays off,
+check **Storage › S.M.A.R.T. › Settings**. With **Power mode** set to
+*Never* or *Sleep*, the health check (smartd) wakes sleeping disks each
+time it runs, every 30 minutes by default. Set it to **Standby** and it
+skips disks that are asleep.
+
 ## How it works
 
 The time you choose is stored as the disk's *Spindown time*, the same
@@ -89,6 +95,14 @@ stop the disk from sleeping here.
 If a disk is still idle after another spindown time, the plugin asks
 again, in case something like a S.M.A.R.T. check woke it without any
 reads or writes.
+
+Disks that form one array, such as a RAID 5 or a ZFS pool, sleep and
+wake together. They go to sleep together once none of them has been
+used for the longest spindown time among them. When something reads
+from the array while it sleeps, the plugin wakes all its disks at once,
+so you wait for one spin-up instead of one per disk. That is the one
+case where the plugin wakes a disk: only because its array is already in
+use. The Status column shows which disks belong together.
 
 ## Build from source
 

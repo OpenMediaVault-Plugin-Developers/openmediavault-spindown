@@ -57,16 +57,26 @@ class OMVRpcServiceSpindown extends \OMV\Rpc\ServiceAbstract
 			}
 		}
 		$times = $this->spindownTimes();
+		$smartWakes = $this->smartWakes();
 		$rows = [];
 		foreach ($this->hardDisks() as $name => $disk) {
 			$value = $times[$name]['spindowntime'] ?? 0;
 			$seconds = $this->standbySeconds($value);
 			$entry = $watched[$name] ?? NULL;
+			$statusText = $this->statusText($seconds, $entry);
+			if (!is_null($seconds) && !empty($entry['array'])) {
+				$statusText = sprintf(gettext("%s · sleeps and wakes with %s"),
+					$statusText, implode(", ", $entry['array']));
+			}
+			if (!is_null($seconds) && in_array($name, $smartWakes, TRUE)) {
+				$statusText = sprintf(gettext("%s · woken by S.M.A.R.T. checks"),
+					$statusText);
+			}
 			$rows[] = array_merge($disk, [
 				"spindowntime" => $value,
 				"sleepafter" => is_null($seconds) ? gettext("Never") :
 					$this->duration($seconds),
-				"statustext" => $this->statusText($seconds, $entry),
+				"statustext" => $statusText,
 				"laststandby" => $entry['last_standby'] ?? NULL,
 				"spindowns" => $entry['spindowns'] ?? 0,
 			]);
@@ -123,7 +133,9 @@ class OMVRpcServiceSpindown extends \OMV\Rpc\ServiceAbstract
 	}
 
 	/**
-	 * Rotating disks by kernel name, from sysfs.
+	 * Hard disks by kernel name, from sysfs: rotational and not removable,
+	 * as openmediavault decides. USB sticks and a QNAP's built-in USB module
+	 * often report themselves as rotational, but are removable.
 	 */
 	private function hardDisks()
 	{
@@ -131,7 +143,8 @@ class OMVRpcServiceSpindown extends \OMV\Rpc\ServiceAbstract
 		foreach (glob("/sys/block/*") as $path) {
 			$name = basename($path);
 			if (!preg_match('/^(sd|hd)[a-z]+$/', $name) ||
-					trim(@file_get_contents("{$path}/queue/rotational")) !== "1") {
+					trim(@file_get_contents("{$path}/queue/rotational")) !== "1" ||
+					trim(@file_get_contents("{$path}/removable")) === "1") {
 				continue;
 			}
 			$disks[$name] = [
@@ -203,6 +216,29 @@ class OMVRpcServiceSpindown extends \OMV\Rpc\ServiceAbstract
 			}
 		}
 		return $times;
+	}
+
+	/**
+	 * Disks that smartd spins up at each check: those it monitors while
+	 * its power mode is Never or Sleep, which only skip disks in the deep
+	 * sleep state and not disks in standby, where spindownd puts them.
+	 */
+	private function smartWakes()
+	{
+		$db = \OMV\Config\Database::getInstance();
+		$smart = $db->get("conf.service.smartmontools");
+		if (!$smart->get("enable") ||
+				!in_array($smart->get("powermode"), ["never", "sleep"], TRUE)) {
+			return [];
+		}
+		$names = [];
+		foreach ($db->get("conf.service.smartmontools.device") as $object) {
+			$path = realpath($object->get("devicefile"));
+			if ($object->get("enable") && $path) {
+				$names[] = basename($path);
+			}
+		}
+		return $names;
 	}
 
 	private function statusText($seconds, $entry)
